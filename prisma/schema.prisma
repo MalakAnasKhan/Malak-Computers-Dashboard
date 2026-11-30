@@ -1,0 +1,232 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum UserRole {
+  ADMIN
+  INVESTOR
+}
+
+enum ShareholderStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum ProductCategory {
+  GRAPHIC_CARD
+  MOTHERBOARD
+  PROCESSOR
+  COMBO
+  RAM
+  STORAGE
+  COOLING
+  PSU
+  CASE
+  ACCESSORIES_OTHER
+}
+
+enum BatchStatus {
+  PURCHASED_IN_TRANSIT
+  IN_STOCK
+  PARTIALLY_SOLD
+  SOLD_OUT
+}
+
+enum PaymentStatus {
+  RECEIVED
+  PARTIAL
+  PENDING
+}
+
+enum PaymentMethod {
+  ONLINE_TRANSFER
+  CASH_IN_HAND
+  RAAST
+  BANK_DEPOSIT
+}
+
+enum CapitalTransactionType {
+  INVESTMENT
+  WITHDRAWAL
+  LEGACY_INVESTMENT
+  LEGACY_WITHDRAWAL
+  LEGACY_LOSS
+}
+
+model User {
+  id            String       @id @default(cuid())
+  name          String
+  email         String       @unique
+  passwordHash  String
+  role          UserRole     @default(INVESTOR)
+  shareholderId String?      @unique
+  shareholder   Shareholder? @relation(fields: [shareholderId], references: [id], onDelete: SetNull)
+  auditLogs     AuditLog[]
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  @@index([role])
+}
+
+model Shareholder {
+  id                   String                 @id @default(cuid())
+  name                 String                 @unique
+  isOwner              Boolean                @default(false)
+  status               ShareholderStatus      @default(ACTIVE)
+  joinedDate           DateTime
+  notes                String?
+  user                 User?
+  equityAllocations    EquityAllocation[]
+  saleProfitAllocations SaleProfitAllocation[]
+  capitalTransactions  CapitalTransaction[]
+  createdAt            DateTime               @default(now())
+  updatedAt            DateTime               @updatedAt
+
+  @@index([status])
+}
+
+model EquitySnapshot {
+  id            String             @id @default(cuid())
+  effectiveFrom DateTime
+  effectiveTo   DateTime?
+  note          String?
+  allocations   EquityAllocation[]
+  createdAt     DateTime           @default(now())
+
+  @@index([effectiveFrom, effectiveTo])
+}
+
+model EquityAllocation {
+  id            String         @id @default(cuid())
+  snapshotId    String
+  snapshot      EquitySnapshot @relation(fields: [snapshotId], references: [id], onDelete: Cascade)
+  shareholderId String
+  shareholder   Shareholder    @relation(fields: [shareholderId], references: [id], onDelete: Restrict)
+  percentage    Decimal        @db.Decimal(5, 2)
+
+  @@unique([snapshotId, shareholderId])
+  @@index([shareholderId])
+}
+
+model InventoryBatch {
+  id                       String          @id @default(cuid())
+  batchCode                String          @unique
+  purchaseDate             DateTime
+  arrivedAt                DateTime?
+  supplier                 String
+  productName              String
+  category                 ProductCategory
+  quantityPurchased        Int
+  quantityRemaining        Int
+  unitPriceCny             Decimal?        @db.Decimal(12, 2)
+  exchangeRate             Decimal?        @db.Decimal(12, 4)
+  basePricePkr             Decimal         @db.Decimal(12, 2)
+  chinaDeliveryPkr         Decimal         @default(0) @db.Decimal(12, 2)
+  internationalDeliveryPkr Decimal         @default(0) @db.Decimal(12, 2)
+  pakistanDeliveryPkr      Decimal         @default(0) @db.Decimal(12, 2)
+  otherExpensePkr          Decimal         @default(0) @db.Decimal(12, 2)
+  totalBatchCostPkr        Decimal         @db.Decimal(12, 2)
+  unitLandedCostPkr        Decimal         @db.Decimal(12, 2)
+  status                   BatchStatus     @default(PURCHASED_IN_TRANSIT)
+  remarks                  String?
+  sales                    Sale[]
+  createdAt                DateTime        @default(now())
+  updatedAt                DateTime        @updatedAt
+
+  @@index([status])
+  @@index([category])
+  @@index([purchaseDate])
+}
+
+model Sale {
+  id                      String                 @id @default(cuid())
+  saleDate                DateTime
+  inventoryBatchId        String
+  inventoryBatch          InventoryBatch         @relation(fields: [inventoryBatchId], references: [id], onDelete: Restrict)
+  itemDescriptionOverride String?
+  isSplitComponent        Boolean                @default(false)
+  quantitySold            Int
+  cogsPkr                 Decimal                @db.Decimal(12, 2)
+  sellingPriceTotalPkr    Decimal                @db.Decimal(12, 2)
+  customerDeliveryPkr     Decimal                @default(0) @db.Decimal(12, 2)
+  netProfitPkr            Decimal                @db.Decimal(12, 2)
+  profitMarginPercent     Decimal                @db.Decimal(6, 2)
+  amountReceivedPkr       Decimal                @db.Decimal(12, 2)
+  paymentStatus           PaymentStatus
+  paymentMethod           PaymentMethod
+  customerName            String
+  shopName                String?
+  customerPhone           String?
+  customerCity            String?
+  remarks                 String?
+  profitAllocations       SaleProfitAllocation[]
+  createdAt               DateTime               @default(now())
+  updatedAt               DateTime               @updatedAt
+
+  @@index([saleDate])
+  @@index([inventoryBatchId])
+  @@index([paymentStatus])
+}
+
+model SaleProfitAllocation {
+  id              String      @id @default(cuid())
+  saleId          String
+  sale            Sale        @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  shareholderId   String
+  shareholder     Shareholder @relation(fields: [shareholderId], references: [id], onDelete: Restrict)
+  equityPercent   Decimal     @db.Decimal(5, 2)
+  profitAmountPkr Decimal     @db.Decimal(12, 2)
+
+  @@unique([saleId, shareholderId])
+  @@index([shareholderId])
+}
+
+model CapitalTransaction {
+  id            String                 @id @default(cuid())
+  date          DateTime
+  shareholderId String
+  shareholder   Shareholder            @relation(fields: [shareholderId], references: [id], onDelete: Restrict)
+  type          CapitalTransactionType
+  amountPkr     Decimal                @db.Decimal(12, 2)
+  purpose       String?
+  remarks       String?
+  createdAt     DateTime               @default(now())
+  updatedAt     DateTime               @updatedAt
+
+  @@index([shareholderId, date])
+  @@index([type])
+}
+
+model GeneralExpense {
+  id               String   @id @default(cuid())
+  date             DateTime
+  title            String
+  category         String
+  amountPkr        Decimal  @db.Decimal(12, 2)
+  deductFromProfit Boolean  @default(true)
+  remarks          String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@index([date])
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  userId     String?
+  user       User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  action     String
+  entityType String
+  entityId   String?
+  details    Json?
+  createdAt  DateTime @default(now())
+
+  @@index([entityType, createdAt])
+  @@index([userId])
+}
