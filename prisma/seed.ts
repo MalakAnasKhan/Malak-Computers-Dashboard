@@ -23,7 +23,8 @@ import {
   toDecimal,
 } from "../src/lib/calculations";
 
-const prisma = new PrismaClient();
+export const seedPrisma = new PrismaClient();
+const prisma = seedPrisma;
 
 interface SeedBatchDef {
   batchCode: string;
@@ -703,7 +704,7 @@ const BATCH_TEMPLATES: Array<Omit<SeedBatchDef, "batchCode">> = [
   },
 ];
 
-async function main() {
+export async function seedDatabase() {
   console.log("Seeding Malak Computers database...");
 
   // Clear existing data in dependency order for idempotent re-seeding
@@ -1658,11 +1659,15 @@ async function main() {
   );
 }
 
-main()
-  .catch((err) => {
-    console.error("Seed failed:", err);
-    process.exit(1);
-  })
-  .finally(async () => {
-    await prisma.$disconnect();
-  });
+const isDirectExecution = process.argv[1]?.replace(/\\/g, "/").endsWith("prisma/seed.ts");
+
+if (isDirectExecution) {
+  seedDatabase()
+    .catch((err) => {
+      console.error("Seed failed:", err);
+      process.exit(1);
+    })
+    .finally(async () => {
+      await prisma.$disconnect();
+    });
+}
