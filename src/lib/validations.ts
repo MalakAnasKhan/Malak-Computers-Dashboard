@@ -158,11 +158,27 @@ export const createEquitySnapshotSchema = z
     path: ["allocations"],
   });
 
-export const createGeneralExpenseSchema = z.object({
+export const IndirectExpenseCategoryEnum = z.enum([
+  "FOOD_REFRESHMENTS",
+  "TEAM_MEETINGS",
+  "TRAVEL_TRANSPORT",
+  "CHINESE_PAYMENT_FEES",
+  "GIFTS_HOSPITALITY",
+  "PACKAGING_SUPPLIES",
+  "WARRANTY_RMA",
+  "OTHER",
+]);
+
+export const createIndirectExpenseSchema = z.object({
   date: z.string().min(1, "Date is required"),
   title: z.string().trim().min(2, "Title is required").max(150),
-  category: z.string().trim().min(2).max(80),
+  category: IndirectExpenseCategoryEnum,
   amountPkr: positiveDecimalSchema,
+  paymentMethod: PaymentMethodEnum.default("CASH_IN_HAND"),
   deductFromProfit: z.boolean().default(true),
-  remarks: z.string().trim().max(500).optional().nullable(),
+  notes: z.string().trim().max(500).optional().nullable(),
+});
+
+export const updateIndirectExpenseSchema = createIndirectExpenseSchema.extend({
+  expenseId: z.string().min(1),
 });

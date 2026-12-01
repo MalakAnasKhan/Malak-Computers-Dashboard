@@ -3,19 +3,32 @@ try {
 } catch {
   // .env not present
 }
-import { seedDatabase, seedPrisma } from "./seed";
+import {
+  seedDatabase,
+  seedInitialIndirectExpenses,
+  seedPrisma,
+} from "./seed";
 
 async function main() {
   const existingUsers = await seedPrisma.user.count();
-  if (existingUsers > 0) {
-    console.log(
-      `Database already initialized (${existingUsers} users found). Skipping seed.`,
-    );
+  if (existingUsers === 0) {
+    console.log("Empty database detected — running initial Malak Computers seed...");
+    await seedDatabase();
     return;
   }
 
-  console.log("Empty database detected — running initial Malak Computers seed...");
-  await seedDatabase();
+  const existingIndirectExpenses = await seedPrisma.indirectExpense.count();
+  if (existingIndirectExpenses === 0) {
+    console.log(
+      "Existing database missing indirect expenses — seeding initial IndirectExpense records...",
+    );
+    await seedInitialIndirectExpenses();
+    return;
+  }
+
+  console.log(
+    `Database already initialized (${existingUsers} users, ${existingIndirectExpenses} indirect expenses found). Skipping seed.`,
+  );
 }
 
 main()

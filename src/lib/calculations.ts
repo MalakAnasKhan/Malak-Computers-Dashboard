@@ -209,6 +209,32 @@ export function allocateProfitAcrossShareholders(
   return rows;
 }
 
+export interface AllocatedExpenseRow {
+  shareholderId: string;
+  percentage: Prisma.Decimal;
+  deductedAmountPkr: Prisma.Decimal;
+}
+
+export function allocateIndirectExpenseAcrossShareholders(
+  amountPkr: Prisma.Decimal.Value,
+  deductFromProfit: boolean,
+  allocations: EquityShareInput[],
+): AllocatedExpenseRow[] {
+  if (!deductFromProfit) {
+    return allocations.map((item) => ({
+      shareholderId: item.shareholderId,
+      percentage: roundCurrency(toDecimal(item.percentage)),
+      deductedAmountPkr: new Prisma.Decimal("0.00"),
+    }));
+  }
+
+  return allocateProfitAcrossShareholders(amountPkr, allocations).map((row) => ({
+    shareholderId: row.shareholderId,
+    percentage: row.equityPercent,
+    deductedAmountPkr: row.profitAmountPkr,
+  }));
+}
+
 export function derivePaymentStatus(
   sellingPriceTotalPkr: Prisma.Decimal.Value,
   amountReceivedPkr: Prisma.Decimal.Value,
@@ -224,11 +250,12 @@ export function derivePaymentStatus(
   return "PENDING";
 }
 
-export function formatNextBatchCode(
+export function formatNextSequentialCode(
   existingCodes: string[],
+  prefix: string,
   yearTwoDigits = "26",
 ): string {
-  const pattern = new RegExp(`^MC-${yearTwoDigits}-(\\d+)$`, "i");
+  const pattern = new RegExp(`^${prefix}-${yearTwoDigits}-(\\d+)$`, "i");
   let maxSeq = 0;
   for (const code of existingCodes) {
     const match = pattern.exec(code.trim());
@@ -237,7 +264,21 @@ export function formatNextBatchCode(
       if (seq > maxSeq) maxSeq = seq;
     }
   }
-  return `MC-${yearTwoDigits}-${String(maxSeq + 1).padStart(3, "0")}`;
+  return `${prefix}-${yearTwoDigits}-${String(maxSeq + 1).padStart(3, "0")}`;
+}
+
+export function formatNextBatchCode(
+  existingCodes: string[],
+  yearTwoDigits = "26",
+): string {
+  return formatNextSequentialCode(existingCodes, "MC", yearTwoDigits);
+}
+
+export function formatNextExpenseCode(
+  existingCodes: string[],
+  yearTwoDigits = "26",
+): string {
+  return formatNextSequentialCode(existingCodes, "EXP", yearTwoDigits);
 }
 
 export function formatPkr(

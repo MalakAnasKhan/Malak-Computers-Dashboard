@@ -23,6 +23,8 @@ interface ExecutiveChartsProps {
     month: string;
     revenue: number;
     cogs: number;
+    grossProfit: number;
+    indirectExpenses: number;
     netProfit: number;
   }>;
   profitDistribution: Array<{
@@ -84,7 +86,7 @@ export function ExecutiveCharts({
         <CardHeader>
           <CardTitle>Monthly Revenue vs. COGS vs. Net Profit</CardTitle>
           <CardDescription>
-            Realized trading performance grouped by sale month (PKR)
+            Net Profit is computed after subtracting each month&apos;s deductible indirect expenses (PKR)
           </CardDescription>
         </CardHeader>
         <CardContent className="h-80">
@@ -100,7 +102,8 @@ export function ExecutiveCharts({
               <Legend wrapperStyle={{ fontSize: 12 }} />
               <Bar dataKey="revenue" name="Revenue" fill="#0ea5e9" radius={[4, 4, 0, 0]} />
               <Bar dataKey="cogs" name="COGS" fill="#64748b" radius={[4, 4, 0, 0]} />
-              <Bar dataKey="netProfit" name="Net Profit" fill="#10b981" radius={[4, 4, 0, 0]} />
+              <Bar dataKey="indirectExpenses" name="Indirect Expenses" fill="#f59e0b" radius={[4, 4, 0, 0]} />
+              <Bar dataKey="netProfit" name="True Net Profit" fill="#10b981" radius={[4, 4, 0, 0]} />
             </BarChart>
           </ResponsiveContainer>
         </CardContent>
@@ -108,9 +111,9 @@ export function ExecutiveCharts({
 
       <Card>
         <CardHeader>
-          <CardTitle>Profit Distribution by Shareholder</CardTitle>
+          <CardTitle>Net Profit Distribution by Shareholder</CardTitle>
           <CardDescription>
-            {equityNote || "Snapshotted per-sale equity allocations"}
+            {equityNote || "Net of sales allocations minus indirect expense shares"}
           </CardDescription>
         </CardHeader>
         <CardContent className="h-80 flex flex-col justify-between">

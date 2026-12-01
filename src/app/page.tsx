@@ -102,17 +102,17 @@ async function ExecutiveOverviewContent() {
         <Card>
           <CardHeader className="flex flex-row items-center justify-between pb-2">
             <CardTitle className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-              Total Realized Net Profit
+              True Net Profit (After Indirect)
             </CardTitle>
             <TrendingUp className="h-4 w-4 text-emerald-500" />
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
-              {formatPkr(kpis.totalNetProfit)}
+              {formatPkr(kpis.trueNetProfit)}
             </div>
             <p className="mt-1 text-xs text-muted-foreground tabular-nums">
-              After overhead ({formatPkr(kpis.deductibleOverhead)}):{" "}
-              {formatPkr(kpis.adjustedNetProfit)}
+              Gross Item Profit: {formatPkr(kpis.grossItemProfit)} − Indirect:{" "}
+              {formatPkr(kpis.totalIndirectExpenses)}
             </p>
           </CardContent>
         </Card>
@@ -120,16 +120,20 @@ async function ExecutiveOverviewContent() {
         <Card>
           <CardHeader className="flex flex-row items-center justify-between pb-2">
             <CardTitle className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-              Overall Profit Margin %
+              Profit Margin % (Gross vs. Net)
             </CardTitle>
             <Percent className="h-4 w-4 text-emerald-500" />
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold tabular-nums">
-              {kpis.overallMarginPercent.toFixed(2)}%
+              {kpis.trueNetMarginPercent.toFixed(2)}%
+              <span className="ml-2 text-xs font-normal text-muted-foreground">
+                ({kpis.overallMarginPercent.toFixed(2)}% gross)
+              </span>
             </div>
             <p className="mt-1 text-xs text-muted-foreground tabular-nums">
-              Customer delivery deductions: {formatPkr(kpis.totalDelivery)}
+              Delivery: {formatPkr(kpis.totalDelivery)} • Indirect:{" "}
+              {formatPkr(kpis.totalIndirectExpenses)}
             </p>
           </CardContent>
         </Card>

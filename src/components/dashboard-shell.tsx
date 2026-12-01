@@ -22,6 +22,7 @@ import {
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ExcelBackupButton } from "@/components/excel-backup-button";
 import { useTheme } from "@/components/theme-provider";
 import { signOutAction } from "@/app/actions/auth";
 import type { UserRole } from "@prisma/client";
@@ -38,7 +39,7 @@ const NAV_ITEMS: NavItem[] = [
   { href: "/sales", label: "Sales & Customers", icon: ShoppingBag },
   { href: "/analytics", label: "Product Analytics", icon: BarChart3 },
   { href: "/investors", label: "Shareholders & Equity", icon: Users },
-  { href: "/expenses", label: "General Expenses", icon: Wallet },
+  { href: "/indirect-expenses", label: "Indirect Expenses", icon: Wallet },
 ];
 
 interface DashboardShellProps {
@@ -216,7 +217,10 @@ export function DashboardShell({
                 )}
               </div>
             </div>
-            {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+            <div className="flex flex-wrap items-center gap-2">
+              {isAdmin && <ExcelBackupButton />}
+              {actions}
+            </div>
           </div>
         </header>
 

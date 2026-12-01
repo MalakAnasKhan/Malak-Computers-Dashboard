@@ -8,20 +8,25 @@ import {
   computeSaleFinancials,
   derivePaymentStatus,
   formatNextBatchCode,
+  formatNextExpenseCode,
   roundCurrency,
   toDecimal,
   toUtcStartOfDay,
 } from "./calculations";
-import { generateSaleProfitAllocations } from "./equity";
+import {
+  generateIndirectExpenseAllocations,
+  generateSaleProfitAllocations,
+} from "./equity";
 import {
   createBatchSchema,
   createCapitalTransactionSchema,
   createEquitySnapshotSchema,
-  createGeneralExpenseSchema,
+  createIndirectExpenseSchema,
   createSaleSchema,
   createShareholderSchema,
   createSplitComboSaleSchema,
   updateBatchStatusSchema,
+  updateIndirectExpenseSchema,
   updateSalePaymentSchema,
 } from "./validations";
 
@@ -614,33 +619,54 @@ export async function createEquitySnapshot(
   });
 }
 
-export async function createGeneralExpense(
+export async function createIndirectExpense(
   admin: AuthenticatedUser,
   rawInput: unknown,
 ) {
-  const input = createGeneralExpenseSchema.parse(rawInput);
+  const input = createIndirectExpenseSchema.parse(rawInput);
   const date = toUtcStartOfDay(input.date);
+  const yearTwoDigits = String(date.getUTCFullYear()).slice(-2);
   const amountPkr = roundCurrency(toDecimal(input.amountPkr));
 
   return prisma.$transaction(async (tx) => {
-    const expense = await tx.generalExpense.create({
+    const existing = await tx.indirectExpense.findMany({
+      select: { expenseCode: true },
+    });
+    const expenseCode = formatNextExpenseCode(
+      existing.map((e) => e.expenseCode),
+      yearTwoDigits,
+    );
+
+    const expense = await tx.indirectExpense.create({
       data: {
+        expenseCode,
         date,
         title: input.title,
         category: input.category,
         amountPkr,
+        paymentMethod: input.paymentMethod,
         deductFromProfit: input.deductFromProfit,
-        remarks: input.remarks || null,
+        notes: input.notes || null,
       },
     });
 
+    await generateIndirectExpenseAllocations(
+      tx,
+      expense.id,
+      date,
+      amountPkr,
+      input.deductFromProfit,
+    );
+
     await recordAuditLog(tx, {
       userId: admin.id,
-      action: "CREATE_GENERAL_EXPENSE",
-      entityType: "GeneralExpense",
+      action: "CREATE_INDIRECT_EXPENSE",
+      entityType: "IndirectExpense",
       entityId: expense.id,
       details: {
+        expenseCode: expense.expenseCode,
         title: expense.title,
+        category: expense.category,
         amountPkr: expense.amountPkr.toString(),
         deductFromProfit: expense.deductFromProfit,
       },
@@ -650,50 +676,126 @@ export async function createGeneralExpense(
   });
 }
 
-export async function toggleGeneralExpenseDeductible(
+export async function updateIndirectExpense(
   admin: AuthenticatedUser,
-  expenseId: string,
+  rawInput: unknown,
 ) {
-  return prisma.$transaction(async (tx) => {
-    const expense = await tx.generalExpense.findUnique({
-      where: { id: expenseId },
-    });
-    if (!expense) throw new Error("Expense not found");
+  const input = updateIndirectExpenseSchema.parse(rawInput);
+  const date = toUtcStartOfDay(input.date);
+  const amountPkr = roundCurrency(toDecimal(input.amountPkr));
 
-    const updated = await tx.generalExpense.update({
-      where: { id: expenseId },
-      data: { deductFromProfit: !expense.deductFromProfit },
+  return prisma.$transaction(async (tx) => {
+    const existing = await tx.indirectExpense.findUnique({
+      where: { id: input.expenseId },
     });
+    if (!existing) throw new Error("Indirect expense not found");
+
+    const updated = await tx.indirectExpense.update({
+      where: { id: input.expenseId },
+      data: {
+        date,
+        title: input.title,
+        category: input.category,
+        amountPkr,
+        paymentMethod: input.paymentMethod,
+        deductFromProfit: input.deductFromProfit,
+        notes: input.notes || null,
+      },
+    });
+
+    await tx.indirectExpenseAllocation.deleteMany({
+      where: { expenseId: updated.id },
+    });
+
+    await generateIndirectExpenseAllocations(
+      tx,
+      updated.id,
+      date,
+      amountPkr,
+      input.deductFromProfit,
+    );
 
     await recordAuditLog(tx, {
       userId: admin.id,
-      action: "TOGGLE_EXPENSE_DEDUCTIBLE",
-      entityType: "GeneralExpense",
+      action: "UPDATE_INDIRECT_EXPENSE",
+      entityType: "IndirectExpense",
       entityId: updated.id,
-      details: { deductFromProfit: updated.deductFromProfit },
+      details: {
+        expenseCode: updated.expenseCode,
+        title: updated.title,
+        amountPkr: updated.amountPkr.toString(),
+        deductFromProfit: updated.deductFromProfit,
+      },
     });
 
     return updated;
   });
 }
 
-export async function deleteGeneralExpense(
+export async function toggleIndirectExpenseDeductible(
   admin: AuthenticatedUser,
   expenseId: string,
 ) {
   return prisma.$transaction(async (tx) => {
-    const expense = await tx.generalExpense.findUnique({
+    const expense = await tx.indirectExpense.findUnique({
       where: { id: expenseId },
     });
-    if (!expense) throw new Error("Expense not found");
+    if (!expense) throw new Error("Indirect expense not found");
 
-    await tx.generalExpense.delete({ where: { id: expenseId } });
+    const nextDeduct = !expense.deductFromProfit;
+    const updated = await tx.indirectExpense.update({
+      where: { id: expenseId },
+      data: { deductFromProfit: nextDeduct },
+    });
+
+    await tx.indirectExpenseAllocation.deleteMany({
+      where: { expenseId: updated.id },
+    });
+
+    await generateIndirectExpenseAllocations(
+      tx,
+      updated.id,
+      updated.date,
+      updated.amountPkr,
+      nextDeduct,
+    );
+
     await recordAuditLog(tx, {
       userId: admin.id,
-      action: "DELETE_GENERAL_EXPENSE",
-      entityType: "GeneralExpense",
+      action: "TOGGLE_INDIRECT_EXPENSE_DEDUCTIBLE",
+      entityType: "IndirectExpense",
+      entityId: updated.id,
+      details: {
+        expenseCode: updated.expenseCode,
+        deductFromProfit: updated.deductFromProfit,
+      },
+    });
+
+    return updated;
+  });
+}
+
+export async function deleteIndirectExpense(
+  admin: AuthenticatedUser,
+  expenseId: string,
+) {
+  return prisma.$transaction(async (tx) => {
+    const expense = await tx.indirectExpense.findUnique({
+      where: { id: expenseId },
+    });
+    if (!expense) throw new Error("Indirect expense not found");
+
+    await tx.indirectExpense.delete({ where: { id: expenseId } });
+    await recordAuditLog(tx, {
+      userId: admin.id,
+      action: "DELETE_INDIRECT_EXPENSE",
+      entityType: "IndirectExpense",
       entityId: expenseId,
-      details: { title: expense.title },
+      details: {
+        expenseCode: expense.expenseCode,
+        title: expense.title,
+        amountPkr: expense.amountPkr.toString(),
+      },
     });
   });
 }

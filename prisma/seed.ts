@@ -7,6 +7,7 @@ import bcrypt from "bcryptjs";
 import {
   BatchStatus,
   CapitalTransactionType,
+  IndirectExpenseCategory,
   PaymentMethod,
   PaymentStatus,
   Prisma,
@@ -16,6 +17,7 @@ import {
   UserRole,
 } from "@prisma/client";
 import {
+  allocateIndirectExpenseAcrossShareholders,
   allocateProfitAcrossShareholders,
   computeBatchCosts,
   computeSaleFinancials,
@@ -709,6 +711,8 @@ export async function seedDatabase() {
 
   // Clear existing data in dependency order for idempotent re-seeding
   await prisma.auditLog.deleteMany();
+  await prisma.indirectExpenseAllocation.deleteMany();
+  await prisma.indirectExpense.deleteMany();
   await prisma.saleProfitAllocation.deleteMany();
   await prisma.sale.deleteMany();
   await prisma.inventoryBatch.deleteMany();
@@ -1602,41 +1606,8 @@ export async function seedDatabase() {
     customerCity: "Lahore",
   });
 
-  // 7. General Expenses
-  await prisma.generalExpense.createMany({
-    data: [
-      {
-        date: new Date("2026-08-22T00:00:00.000Z"),
-        title: "Heavy-duty anti-static bubble wrap & shipping cartons",
-        category: "Packaging",
-        amountPkr: new Prisma.Decimal("6500.00"),
-        deductFromProfit: true,
-        remarks: "Bulk packaging supplies for nationwide dispatch",
-      },
-      {
-        date: new Date("2026-09-28T00:00:00.000Z"),
-        title: "TCS & Daewoo express local logistics top-up",
-        category: "Local Logistics",
-        amountPkr: new Prisma.Decimal("4800.00"),
-        deductFromProfit: true,
-      },
-      {
-        date: new Date("2026-10-26T00:00:00.000Z"),
-        title: "RMA fan replacement & thermal repaste service",
-        category: "RMA / Warranty",
-        amountPkr: new Prisma.Decimal("5500.00"),
-        deductFromProfit: true,
-      },
-      {
-        date: new Date("2026-11-15T00:00:00.000Z"),
-        title: "Benchmark test bench & diagnostic PSU tester",
-        category: "Other",
-        amountPkr: new Prisma.Decimal("11000.00"),
-        deductFromProfit: false,
-        remarks: "Internal workshop equipment — excluded from distributable profit",
-      },
-    ],
-  });
+  // 7. Indirect Expenses with time-bound equity deductions
+  await seedInitialIndirectExpenses();
 
   // 8. Initial Audit Log
   await prisma.auditLog.create({
@@ -1657,6 +1628,141 @@ export async function seedDatabase() {
   console.log(
     "Investor logins: tourdeswat@malakcomputers.pk, zahid@malakcomputers.pk, kamil@malakcomputers.pk / Investor@2026!",
   );
+}
+
+export async function seedInitialIndirectExpenses() {
+  const snapshots = await prisma.equitySnapshot.findMany({
+    orderBy: { effectiveFrom: "asc" },
+    include: { allocations: { include: { shareholder: true } } },
+  });
+  if (snapshots.length === 0) return;
+
+  const sampleExpenses: Array<{
+    expenseCode: string;
+    date: string;
+    title: string;
+    category: IndirectExpenseCategory;
+    amountPkr: string;
+    paymentMethod: PaymentMethod;
+    deductFromProfit: boolean;
+    notes?: string;
+  }> = [
+    {
+      expenseCode: "EXP-26-001",
+      date: "2026-08-22",
+      title: "Heavy-duty anti-static bubble wrap & shipping cartons",
+      category: IndirectExpenseCategory.PACKAGING_SUPPLIES,
+      amountPkr: "6500.00",
+      paymentMethod: PaymentMethod.CASH_IN_HAND,
+      deductFromProfit: true,
+      notes: "Bulk packaging supplies for nationwide dispatch",
+    },
+    {
+      expenseCode: "EXP-26-002",
+      date: "2026-09-08",
+      title: "WeChat / Alipay CNY exchange & wire transfer fee",
+      category: IndirectExpenseCategory.CHINESE_PAYMENT_FEES,
+      amountPkr: "4200.00",
+      paymentMethod: PaymentMethod.ONLINE_TRANSFER,
+      deductFromProfit: true,
+      notes: "Shenzhen supplier remittance spread & gateway fee",
+    },
+    {
+      expenseCode: "EXP-26-003",
+      date: "2026-09-28",
+      title: "Lahore & Rawalpindi wholesale shop visit fuel & toll",
+      category: IndirectExpenseCategory.TRAVEL_TRANSPORT,
+      amountPkr: "4800.00",
+      paymentMethod: PaymentMethod.CASH_IN_HAND,
+      deductFromProfit: true,
+    },
+    {
+      expenseCode: "EXP-26-004",
+      date: "2026-10-12",
+      title: "Partner & wholesale buyer dinner meeting (Crown Computers)",
+      category: IndirectExpenseCategory.TEAM_MEETINGS,
+      amountPkr: "7400.00",
+      paymentMethod: PaymentMethod.RAAST,
+      deductFromProfit: true,
+    },
+    {
+      expenseCode: "EXP-26-005",
+      date: "2026-10-26",
+      title: "RMA fan replacement & thermal repaste service",
+      category: IndirectExpenseCategory.WARRANTY_RMA,
+      amountPkr: "5500.00",
+      paymentMethod: PaymentMethod.CASH_IN_HAND,
+      deductFromProfit: true,
+    },
+    {
+      expenseCode: "EXP-26-006",
+      date: "2026-11-04",
+      title: "Team tea, snacks & office refreshments",
+      category: IndirectExpenseCategory.FOOD_REFRESHMENTS,
+      amountPkr: "3600.00",
+      paymentMethod: PaymentMethod.CASH_IN_HAND,
+      deductFromProfit: true,
+    },
+    {
+      expenseCode: "EXP-26-007",
+      date: "2026-11-12",
+      title: "Client hospitality & Eid/launch gift box for RB Tech",
+      category: IndirectExpenseCategory.GIFTS_HOSPITALITY,
+      amountPkr: "6200.00",
+      paymentMethod: PaymentMethod.ONLINE_TRANSFER,
+      deductFromProfit: true,
+    },
+    {
+      expenseCode: "EXP-26-008",
+      date: "2026-11-15",
+      title: "Benchmark test bench & diagnostic PSU tester",
+      category: IndirectExpenseCategory.OTHER,
+      amountPkr: "11000.00",
+      paymentMethod: PaymentMethod.BANK_DEPOSIT,
+      deductFromProfit: false,
+      notes: "Internal workshop equipment — excluded from distributable profit",
+    },
+  ];
+
+  for (const item of sampleExpenses) {
+    const expDate = new Date(`${item.date}T00:00:00.000Z`);
+    const snapshot =
+      snapshots.find(
+        (s) =>
+          s.effectiveFrom <= expDate &&
+          (s.effectiveTo === null || s.effectiveTo > expDate),
+      ) ?? snapshots[snapshots.length - 1];
+
+    const allocated = allocateIndirectExpenseAcrossShareholders(
+      item.amountPkr,
+      item.deductFromProfit,
+      snapshot.allocations.map((a) => ({
+        shareholderId: a.shareholderId,
+        percentage: a.percentage,
+        isOwner: a.shareholder.isOwner,
+      })),
+    );
+
+    await prisma.indirectExpense.create({
+      data: {
+        expenseCode: item.expenseCode,
+        date: expDate,
+        title: item.title,
+        category: item.category,
+        amountPkr: new Prisma.Decimal(item.amountPkr),
+        paymentMethod: item.paymentMethod,
+        deductFromProfit: item.deductFromProfit,
+        notes: item.notes ?? null,
+        allocations: {
+          create: allocated.map((a) => ({
+            shareholderId: a.shareholderId,
+            percentage: a.percentage,
+            deductedAmountPkr: a.deductedAmountPkr,
+          })),
+        },
+      },
+    });
+  }
 }
 
 const isDirectExecution = process.argv[1]?.replace(/\\/g, "/").endsWith("prisma/seed.ts");

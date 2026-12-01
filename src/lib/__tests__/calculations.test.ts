@@ -2,11 +2,13 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { Prisma } from "@prisma/client";
 import {
+  allocateIndirectExpenseAcrossShareholders,
   allocateProfitAcrossShareholders,
   computeBatchCosts,
   computeSaleFinancials,
   derivePaymentStatus,
   formatNextBatchCode,
+  formatNextExpenseCode,
   getMarginTier,
   maskPhoneNumber,
   validateEquityTotal,
@@ -92,12 +94,45 @@ describe("Financial & Inventory Calculations (Prisma.Decimal)", () => {
     assert.equal(badSnapshot.success, false);
   });
 
-  it("increments batch codes sequentially", () => {
+  it("increments batch and expense codes sequentially", () => {
     assert.equal(
       formatNextBatchCode(["MC-26-001", "MC-26-044", "MC-26-019"], "26"),
       "MC-26-045",
     );
     assert.equal(formatNextBatchCode([], "26"), "MC-26-001");
+
+    assert.equal(
+      formatNextExpenseCode(["EXP-26-001", "EXP-26-008"], "26"),
+      "EXP-26-009",
+    );
+    assert.equal(formatNextExpenseCode([], "26"), "EXP-26-001");
+  });
+
+  it("allocates indirect expense deductions across active shareholders with zero rounding drift", () => {
+    const deducted = allocateIndirectExpenseAcrossShareholders("100.01", true, [
+      { shareholderId: "tour", percentage: "12.00", isOwner: false },
+      { shareholderId: "zahid", percentage: "4.00", isOwner: false },
+      { shareholderId: "kamil", percentage: "5.00", isOwner: false },
+      { shareholderId: "owner", percentage: "79.00", isOwner: true },
+    ]);
+
+    const deductedSum = deducted.reduce(
+      (acc, r) => acc.plus(r.deductedAmountPkr),
+      new Prisma.Decimal(0),
+    );
+    assert.equal(deductedSum.toFixed(2), "100.01");
+
+    const nonDeducted = allocateIndirectExpenseAcrossShareholders(
+      "11000.00",
+      false,
+      [
+        { shareholderId: "tour", percentage: "12.00", isOwner: false },
+        { shareholderId: "owner", percentage: "88.00", isOwner: true },
+      ],
+    );
+    for (const row of nonDeducted) {
+      assert.equal(row.deductedAmountPkr.toFixed(2), "0.00");
+    }
   });
 
   it("derives payment statuses, margin tiers, and phone masking", () => {

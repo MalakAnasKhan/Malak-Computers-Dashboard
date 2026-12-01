@@ -43,6 +43,11 @@ interface AgingBatch {
 }
 
 interface AnalyticsClientProps {
+  summary: {
+    grossItemProfit: number;
+    totalIndirectExpenses: number;
+    trueNetProfit: number;
+  };
   bestSellingByUnits: ProductStat[];
   mostProfitable: ProductStat[];
   highestMargin: ProductStat[];
@@ -50,6 +55,7 @@ interface AnalyticsClientProps {
 }
 
 export function AnalyticsClient({
+  summary,
   bestSellingByUnits,
   mostProfitable,
   highestMargin,
@@ -62,6 +68,55 @@ export function AnalyticsClient({
 
   return (
     <div className="space-y-6">
+      {/* Profit Reconciliation Strip */}
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Card>
+          <CardHeader className="pb-2">
+            <CardTitle className="text-xs font-medium uppercase text-muted-foreground">
+              Gross Item Profit (Product Margin)
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold tabular-nums">
+              {formatPkr(summary.grossItemProfit)}
+            </div>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Total realized profit across sold SKUs before overhead
+            </p>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader className="pb-2">
+            <CardTitle className="text-xs font-medium uppercase text-muted-foreground">
+              Indirect Expenses Deducted
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold text-amber-500 tabular-nums">
+              -{formatPkr(summary.totalIndirectExpenses)}
+            </div>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Overhead deducted from distributable business profit
+            </p>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader className="pb-2">
+            <CardTitle className="text-xs font-medium uppercase text-muted-foreground">
+              True Net Profit
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
+              {formatPkr(summary.trueNetProfit)}
+            </div>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Bottom-line distributable profit after indirect expenses
+            </p>
+          </CardContent>
+        </Card>
+      </div>
+
       {/* Aging Stock Alert */}
       <Card className={agingStock.length > 0 ? "border-amber-500/40" : ""}>
         <CardHeader>

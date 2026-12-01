@@ -20,6 +20,7 @@ import { formatPkr } from "@/lib/calculations";
 import { CAPITAL_TX_LABELS } from "@/lib/constants";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ExcelBackupButton } from "@/components/excel-backup-button";
 import {
   Card,
   CardContent,
@@ -63,6 +64,8 @@ interface ShareholderSummary {
   notes: string | null;
   currentEquityPercent: number;
   investedCapitalPkr: number;
+  grossEarnedProfitPkr: number;
+  indirectExpensesDeductedPkr: number;
   earnedProfitPkr: number;
   withdrawnPkr: number;
   legacyLossPkr: number;
@@ -281,6 +284,7 @@ export function InvestorsClient({
       {/* Admin Action Buttons */}
       {isAdmin && (
         <div className="flex flex-wrap items-center justify-end gap-2">
+          <ExcelBackupButton size="default" />
           <Button variant="outline" onClick={() => setShareholderOpen(true)}>
             <UserPlus className="h-4 w-4" /> Add Investor / Shareholder
           </Button>
@@ -316,27 +320,43 @@ export function InvestorsClient({
                 </span>
               </div>
               <div className="flex justify-between">
-                <span className="text-muted-foreground">Total Earned Profit</span>
+                <span className="text-muted-foreground">Gross Sales Profit</span>
+                <span className="font-semibold tabular-nums">
+                  {formatPkr(sh.grossEarnedProfitPkr)}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">
+                  − Indirect Expenses Share
+                </span>
+                <span className="font-semibold text-rose-500 tabular-nums">
+                  -{formatPkr(sh.indirectExpensesDeductedPkr)}
+                </span>
+              </div>
+              <div className="flex justify-between border-t border-border/60 pt-1.5">
+                <span className="text-muted-foreground font-medium">
+                  = Net Earned Profit
+                </span>
                 <span className="font-semibold text-emerald-600 dark:text-emerald-400 tabular-nums">
                   {formatPkr(sh.earnedProfitPkr)}
                 </span>
               </div>
               <div className="flex justify-between">
-                <span className="text-muted-foreground">Total Withdrawn</span>
+                <span className="text-muted-foreground">− Total Withdrawn</span>
                 <span className="font-semibold text-amber-600 dark:text-amber-400 tabular-nums">
-                  {formatPkr(sh.withdrawnPkr)}
+                  -{formatPkr(sh.withdrawnPkr)}
                 </span>
               </div>
               {sh.legacyLossPkr > 0 && (
                 <div className="flex justify-between">
-                  <span className="text-muted-foreground">Legacy Loss Adj.</span>
+                  <span className="text-muted-foreground">− Legacy Loss Adj.</span>
                   <span className="font-semibold text-rose-500 tabular-nums">
                     -{formatPkr(sh.legacyLossPkr)}
                   </span>
                 </div>
               )}
               <div className="border-t border-border pt-2 flex justify-between items-center">
-                <span className="font-medium">Available Balance</span>
+                <span className="font-medium">= Available to Withdraw</span>
                 <span
                   className={`text-sm font-bold tabular-nums ${
                     sh.availableBalancePkr >= 0

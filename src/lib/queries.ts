@@ -2,7 +2,11 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
 import type { AuthenticatedUser } from "./rbac";
 import { maskPhoneNumber, toDecimal } from "./calculations";
-import { CATEGORY_LABELS } from "./constants";
+import {
+  CATEGORY_LABELS,
+  INDIRECT_EXPENSE_CATEGORY_LABELS,
+  PAYMENT_METHOD_LABELS,
+} from "./constants";
 
 export interface SerializedBatch {
   id: string;
@@ -34,8 +38,9 @@ export async function getExecutiveDashboardData(user: AuthenticatedUser) {
     batches,
     sales,
     capitalTxs,
-    expenses,
-    allocations,
+    indirectExpenses,
+    saleAllocations,
+    expenseAllocations,
     activeSnapshot,
   ] = await Promise.all([
     prisma.inventoryBatch.findMany(),
@@ -44,8 +49,13 @@ export async function getExecutiveDashboardData(user: AuthenticatedUser) {
       orderBy: { saleDate: "asc" },
     }),
     prisma.capitalTransaction.findMany(),
-    prisma.generalExpense.findMany(),
+    prisma.indirectExpense.findMany({
+      orderBy: { date: "asc" },
+    }),
     prisma.saleProfitAllocation.findMany({
+      include: { shareholder: true },
+    }),
+    prisma.indirectExpenseAllocation.findMany({
       include: { shareholder: true },
     }),
     prisma.equitySnapshot.findFirst({
@@ -86,7 +96,7 @@ export async function getExecutiveDashboardData(user: AuthenticatedUser) {
   let totalRevenue = new Prisma.Decimal(0);
   let totalCogs = new Prisma.Decimal(0);
   let totalDelivery = new Prisma.Decimal(0);
-  let totalNetProfit = new Prisma.Decimal(0);
+  let grossItemProfit = new Prisma.Decimal(0);
   let cashCollected = new Prisma.Decimal(0);
   let receivablesPending = new Prisma.Decimal(0);
   let cashInHandCollected = new Prisma.Decimal(0);
@@ -94,7 +104,14 @@ export async function getExecutiveDashboardData(user: AuthenticatedUser) {
 
   const monthlyMap = new Map<
     string,
-    { month: string; revenue: number; cogs: number; netProfit: number }
+    {
+      month: string;
+      revenue: number;
+      cogs: number;
+      grossProfit: number;
+      indirectExpenses: number;
+      netProfit: number;
+    }
   >();
 
   const categoryMap = new Map<
@@ -106,7 +123,7 @@ export async function getExecutiveDashboardData(user: AuthenticatedUser) {
     totalRevenue = totalRevenue.plus(s.sellingPriceTotalPkr);
     totalCogs = totalCogs.plus(s.cogsPkr);
     totalDelivery = totalDelivery.plus(s.customerDeliveryPkr);
-    totalNetProfit = totalNetProfit.plus(s.netProfitPkr);
+    grossItemProfit = grossItemProfit.plus(s.netProfitPkr);
     cashCollected = cashCollected.plus(s.amountReceivedPkr);
 
     const pending = s.sellingPriceTotalPkr.minus(s.amountReceivedPkr);
@@ -125,10 +142,13 @@ export async function getExecutiveDashboardData(user: AuthenticatedUser) {
       month: monthKey,
       revenue: 0,
       cogs: 0,
+      grossProfit: 0,
+      indirectExpenses: 0,
       netProfit: 0,
     };
     existingMonth.revenue += Number(s.sellingPriceTotalPkr);
     existingMonth.cogs += Number(s.cogsPkr);
+    existingMonth.grossProfit += Number(s.netProfitPkr);
     existingMonth.netProfit += Number(s.netProfitPkr);
     monthlyMap.set(monthKey, existingMonth);
 
@@ -147,23 +167,45 @@ export async function getExecutiveDashboardData(user: AuthenticatedUser) {
     categoryMap.set(catLabel, existingCat);
   }
 
-  let deductibleOverhead = new Prisma.Decimal(0);
-  for (const exp of expenses) {
+  let totalIndirectExpenses = new Prisma.Decimal(0);
+  let nonDeductibleOverhead = new Prisma.Decimal(0);
+  for (const exp of indirectExpenses) {
     if (exp.deductFromProfit) {
-      deductibleOverhead = deductibleOverhead.plus(exp.amountPkr);
+      totalIndirectExpenses = totalIndirectExpenses.plus(exp.amountPkr);
+      const monthKey = exp.date.toISOString().slice(0, 7);
+      const existingMonth = monthlyMap.get(monthKey) ?? {
+        month: monthKey,
+        revenue: 0,
+        cogs: 0,
+        grossProfit: 0,
+        indirectExpenses: 0,
+        netProfit: 0,
+      };
+      existingMonth.indirectExpenses += Number(exp.amountPkr);
+      existingMonth.netProfit =
+        existingMonth.grossProfit - existingMonth.indirectExpenses;
+      monthlyMap.set(monthKey, existingMonth);
+    } else {
+      nonDeductibleOverhead = nonDeductibleOverhead.plus(exp.amountPkr);
     }
   }
 
+  const trueNetProfit = grossItemProfit.minus(totalIndirectExpenses);
+
   const overallMarginPercent = totalRevenue.gt(0)
-    ? totalNetProfit.div(totalRevenue).mul(100).toDecimalPlaces(2)
+    ? grossItemProfit.div(totalRevenue).mul(100).toDecimalPlaces(2)
     : new Prisma.Decimal(0);
 
-  // Profit distribution chart — RBAC scoped for Investor privacy
+  const trueNetMarginPercent = totalRevenue.gt(0)
+    ? trueNetProfit.div(totalRevenue).mul(100).toDecimalPlaces(2)
+    : new Prisma.Decimal(0);
+
+  // Net Profit distribution chart (Gross Sale Profit - Indirect Expense Deductions) — RBAC scoped
   const shareholderProfitMap = new Map<
     string,
     { name: string; profit: number }
   >();
-  for (const alloc of allocations) {
+  for (const alloc of saleAllocations) {
     const isOwn = user.shareholderId === alloc.shareholderId;
     const key =
       user.role === "ADMIN"
@@ -180,6 +222,25 @@ export async function getExecutiveDashboardData(user: AuthenticatedUser) {
 
     const current = shareholderProfitMap.get(key) ?? { name: label, profit: 0 };
     current.profit += Number(alloc.profitAmountPkr);
+    shareholderProfitMap.set(key, current);
+  }
+  for (const expAlloc of expenseAllocations) {
+    const isOwn = user.shareholderId === expAlloc.shareholderId;
+    const key =
+      user.role === "ADMIN"
+        ? expAlloc.shareholderId
+        : isOwn
+          ? expAlloc.shareholderId
+          : "OTHER_PARTNERS";
+    const label =
+      user.role === "ADMIN"
+        ? expAlloc.shareholder.name
+        : isOwn
+          ? `${expAlloc.shareholder.name} (You)`
+          : "Other Shareholders Pool";
+
+    const current = shareholderProfitMap.get(key) ?? { name: label, profit: 0 };
+    current.profit -= Number(expAlloc.deductedAmountPkr);
     shareholderProfitMap.set(key, current);
   }
 
@@ -206,10 +267,15 @@ export async function getExecutiveDashboardData(user: AuthenticatedUser) {
       totalRevenue: Number(totalRevenue),
       totalCogs: Number(totalCogs),
       totalDelivery: Number(totalDelivery),
-      totalNetProfit: Number(totalNetProfit),
-      deductibleOverhead: Number(deductibleOverhead),
-      adjustedNetProfit: Number(totalNetProfit.minus(deductibleOverhead)),
+      grossItemProfit: Number(grossItemProfit),
+      totalNetProfit: Number(grossItemProfit),
+      totalIndirectExpenses: Number(totalIndirectExpenses),
+      deductibleOverhead: Number(totalIndirectExpenses),
+      nonDeductibleOverhead: Number(nonDeductibleOverhead),
+      trueNetProfit: Number(trueNetProfit),
+      adjustedNetProfit: Number(trueNetProfit),
       overallMarginPercent: Number(overallMarginPercent),
+      trueNetMarginPercent: Number(trueNetMarginPercent),
       cashCollected: Number(cashCollected),
       cashInHandCollected: Number(cashInHandCollected),
       bankAndDigitalCollected: Number(bankAndDigitalCollected),
@@ -218,12 +284,19 @@ export async function getExecutiveDashboardData(user: AuthenticatedUser) {
       totalBatchesCount: batches.length,
     },
     currentEquityLabel,
-    monthlyTrend: Array.from(monthlyMap.values()).sort((a, b) =>
-      a.month.localeCompare(b.month),
-    ),
+    monthlyTrend: Array.from(monthlyMap.values())
+      .map((m) => ({
+        ...m,
+        revenue: Math.round(m.revenue * 100) / 100,
+        cogs: Math.round(m.cogs * 100) / 100,
+        grossProfit: Math.round(m.grossProfit * 100) / 100,
+        indirectExpenses: Math.round(m.indirectExpenses * 100) / 100,
+        netProfit: Math.round(m.netProfit * 100) / 100,
+      }))
+      .sort((a, b) => a.month.localeCompare(b.month)),
     profitDistribution: Array.from(shareholderProfitMap.values()).map((item) => ({
       name: item.name,
-      value: Math.round(item.profit * 100) / 100,
+      value: Math.max(0, Math.round(item.profit * 100) / 100),
     })),
     categoryBreakdown: Array.from(categoryMap.values()).sort(
       (a, b) => b.netProfit - a.netProfit,
@@ -378,14 +451,27 @@ export async function getSalesData(user: AuthenticatedUser) {
 }
 
 export async function getAnalyticsData() {
-  const [sales, batches] = await Promise.all([
+  const [sales, batches, indirectExpenses] = await Promise.all([
     prisma.sale.findMany({
       include: { inventoryBatch: true },
     }),
     prisma.inventoryBatch.findMany({
       orderBy: { purchaseDate: "asc" },
     }),
+    prisma.indirectExpense.findMany({
+      where: { deductFromProfit: true },
+    }),
   ]);
+
+  let grossItemProfit = new Prisma.Decimal(0);
+  for (const s of sales) {
+    grossItemProfit = grossItemProfit.plus(s.netProfitPkr);
+  }
+  let totalIndirectExpenses = new Prisma.Decimal(0);
+  for (const e of indirectExpenses) {
+    totalIndirectExpenses = totalIndirectExpenses.plus(e.amountPkr);
+  }
+  const trueNetProfit = grossItemProfit.minus(totalIndirectExpenses);
 
   const productStatsMap = new Map<
     string,
@@ -466,6 +552,11 @@ export async function getAnalyticsData() {
     .sort((a, b) => b.daysInStock - a.daysInStock);
 
   return {
+    summary: {
+      grossItemProfit: Number(grossItemProfit),
+      totalIndirectExpenses: Number(totalIndirectExpenses),
+      trueNetProfit: Number(trueNetProfit),
+    },
     bestSellingByUnits,
     mostProfitable,
     highestMargin,
@@ -479,40 +570,51 @@ export async function getShareholdersPortalData(user: AuthenticatedUser) {
     ? undefined
     : { id: user.shareholderId ?? "__NO_SHAREHOLDER__" };
 
-  const [shareholders, snapshots, transactions, profitAllocations, auditLogs] =
-    await Promise.all([
-      prisma.shareholder.findMany({
-        where: shareholderFilter,
-        orderBy: [{ isOwner: "desc" }, { joinedDate: "asc" }],
-      }),
-      prisma.equitySnapshot.findMany({
-        orderBy: { effectiveFrom: "desc" },
-        include: {
-          allocations: {
-            include: { shareholder: true },
-          },
+  const [
+    shareholders,
+    snapshots,
+    transactions,
+    profitAllocations,
+    expenseAllocations,
+    auditLogs,
+  ] = await Promise.all([
+    prisma.shareholder.findMany({
+      where: shareholderFilter,
+      orderBy: [{ isOwner: "desc" }, { joinedDate: "asc" }],
+    }),
+    prisma.equitySnapshot.findMany({
+      orderBy: { effectiveFrom: "desc" },
+      include: {
+        allocations: {
+          include: { shareholder: true },
         },
-      }),
-      prisma.capitalTransaction.findMany({
-        where: isAdmin
-          ? undefined
-          : { shareholderId: user.shareholderId ?? "__NO_SHAREHOLDER__" },
-        include: { shareholder: true },
-        orderBy: [{ date: "desc" }, { createdAt: "desc" }],
-      }),
-      prisma.saleProfitAllocation.findMany({
-        where: isAdmin
-          ? undefined
-          : { shareholderId: user.shareholderId ?? "__NO_SHAREHOLDER__" },
-      }),
-      isAdmin
-        ? prisma.auditLog.findMany({
-            include: { user: { select: { name: true, email: true } } },
-            orderBy: { createdAt: "desc" },
-            take: 25,
-          })
-        : Promise.resolve([]),
-    ]);
+      },
+    }),
+    prisma.capitalTransaction.findMany({
+      where: isAdmin
+        ? undefined
+        : { shareholderId: user.shareholderId ?? "__NO_SHAREHOLDER__" },
+      include: { shareholder: true },
+      orderBy: [{ date: "desc" }, { createdAt: "desc" }],
+    }),
+    prisma.saleProfitAllocation.findMany({
+      where: isAdmin
+        ? undefined
+        : { shareholderId: user.shareholderId ?? "__NO_SHAREHOLDER__" },
+    }),
+    prisma.indirectExpenseAllocation.findMany({
+      where: isAdmin
+        ? undefined
+        : { shareholderId: user.shareholderId ?? "__NO_SHAREHOLDER__" },
+    }),
+    isAdmin
+      ? prisma.auditLog.findMany({
+          include: { user: { select: { name: true, email: true } } },
+          orderBy: { createdAt: "desc" },
+          take: 25,
+        })
+      : Promise.resolve([]),
+  ]);
 
   const currentSnapshot = snapshots.find((s) => s.effectiveTo === null) ?? snapshots[0];
 
@@ -532,14 +634,22 @@ export async function getShareholdersPortalData(user: AuthenticatedUser) {
       }
     }
 
-    let earnedProfit = new Prisma.Decimal(0);
+    let grossEarnedProfit = new Prisma.Decimal(0);
     for (const pa of profitAllocations) {
       if (pa.shareholderId === sh.id) {
-        earnedProfit = earnedProfit.plus(pa.profitAmountPkr);
+        grossEarnedProfit = grossEarnedProfit.plus(pa.profitAmountPkr);
       }
     }
 
-    const availableBalance = earnedProfit.minus(withdrawn).minus(legacyLoss);
+    let indirectExpenseDeducted = new Prisma.Decimal(0);
+    for (const ea of expenseAllocations) {
+      if (ea.shareholderId === sh.id) {
+        indirectExpenseDeducted = indirectExpenseDeducted.plus(ea.deductedAmountPkr);
+      }
+    }
+
+    const netEarnedProfit = grossEarnedProfit.minus(indirectExpenseDeducted);
+    const availableBalance = netEarnedProfit.minus(withdrawn).minus(legacyLoss);
     const currentAlloc = currentSnapshot?.allocations.find(
       (a) => a.shareholderId === sh.id,
     );
@@ -553,7 +663,9 @@ export async function getShareholdersPortalData(user: AuthenticatedUser) {
       notes: sh.notes,
       currentEquityPercent: currentAlloc ? Number(currentAlloc.percentage) : 0,
       investedCapitalPkr: Number(invested),
-      earnedProfitPkr: Number(earnedProfit),
+      grossEarnedProfitPkr: Number(grossEarnedProfit),
+      indirectExpensesDeductedPkr: Number(indirectExpenseDeducted),
+      earnedProfitPkr: Number(netEarnedProfit),
       withdrawnPkr: Number(withdrawn),
       legacyLossPkr: Number(legacyLoss),
       availableBalancePkr: Number(availableBalance),
@@ -606,34 +718,107 @@ export async function getShareholdersPortalData(user: AuthenticatedUser) {
   };
 }
 
-export async function getGeneralExpensesData() {
-  const expenses = await prisma.generalExpense.findMany({
-    orderBy: [{ date: "desc" }, { createdAt: "desc" }],
+export async function getIndirectExpensesData(user: AuthenticatedUser) {
+  const isAdmin = user.role === "ADMIN";
+  const expenses = await prisma.indirectExpense.findMany({
+    include: {
+      allocations: {
+        include: { shareholder: true },
+      },
+    },
+    orderBy: [{ date: "desc" }, { expenseCode: "desc" }],
   });
 
-  let deductibleTotal = new Prisma.Decimal(0);
+  const currentMonthKey = new Date().toISOString().slice(0, 7);
+  let allTimeTotal = new Prisma.Decimal(0);
+  let allTimeDeductibleTotal = new Prisma.Decimal(0);
   let nonDeductibleTotal = new Prisma.Decimal(0);
+  let thisMonthTotal = new Prisma.Decimal(0);
+  let ownerShareDeducted = new Prisma.Decimal(0);
+  let investorShareDeducted = new Prisma.Decimal(0);
+  let yourShareDeducted = new Prisma.Decimal(0);
 
-  for (const e of expenses) {
+  const categoryTotals = new Map<string, number>();
+
+  const serializedExpenses = expenses.map((e) => {
+    allTimeTotal = allTimeTotal.plus(e.amountPkr);
     if (e.deductFromProfit) {
-      deductibleTotal = deductibleTotal.plus(e.amountPkr);
+      allTimeDeductibleTotal = allTimeDeductibleTotal.plus(e.amountPkr);
     } else {
       nonDeductibleTotal = nonDeductibleTotal.plus(e.amountPkr);
+    }
+    if (e.date.toISOString().slice(0, 7) === currentMonthKey) {
+      thisMonthTotal = thisMonthTotal.plus(e.amountPkr);
+    }
+
+    const catLabel = INDIRECT_EXPENSE_CATEGORY_LABELS[e.category];
+    categoryTotals.set(
+      catLabel,
+      (categoryTotals.get(catLabel) ?? 0) + Number(e.amountPkr),
+    );
+
+    for (const a of e.allocations) {
+      if (a.shareholder.isOwner) {
+        ownerShareDeducted = ownerShareDeducted.plus(a.deductedAmountPkr);
+      } else {
+        investorShareDeducted = investorShareDeducted.plus(a.deductedAmountPkr);
+      }
+      if (a.shareholderId === user.shareholderId) {
+        yourShareDeducted = yourShareDeducted.plus(a.deductedAmountPkr);
+      }
+    }
+
+    const visibleAllocations = (
+      isAdmin
+        ? e.allocations
+        : e.allocations.filter((a) => a.shareholderId === user.shareholderId)
+    ).map((a) => ({
+      shareholderId: a.shareholderId,
+      shareholderName: a.shareholder.name,
+      isOwner: a.shareholder.isOwner,
+      percentage: Number(a.percentage),
+      deductedAmountPkr: Number(a.deductedAmountPkr),
+    }));
+
+    return {
+      id: e.id,
+      expenseCode: e.expenseCode,
+      date: e.date.toISOString(),
+      title: e.title,
+      category: e.category,
+      categoryLabel: catLabel,
+      amountPkr: Number(e.amountPkr),
+      paymentMethod: e.paymentMethod,
+      paymentMethodLabel: PAYMENT_METHOD_LABELS[e.paymentMethod],
+      deductFromProfit: e.deductFromProfit,
+      notes: e.notes,
+      allocations: visibleAllocations,
+    };
+  });
+
+  let topCategoryLabel = "None";
+  let topCategoryAmount = 0;
+  for (const [label, amt] of categoryTotals.entries()) {
+    if (amt > topCategoryAmount) {
+      topCategoryLabel = label;
+      topCategoryAmount = amt;
     }
   }
 
   return {
-    expenses: expenses.map((e) => ({
-      id: e.id,
-      date: e.date.toISOString(),
-      title: e.title,
-      category: e.category,
-      amountPkr: Number(e.amountPkr),
-      deductFromProfit: e.deductFromProfit,
-      remarks: e.remarks,
-    })),
-    deductibleTotal: Number(deductibleTotal),
-    nonDeductibleTotal: Number(nonDeductibleTotal),
+    isAdmin,
+    expenses: serializedExpenses,
+    kpis: {
+      allTimeTotal: Number(allTimeTotal),
+      allTimeDeductibleTotal: Number(allTimeDeductibleTotal),
+      nonDeductibleTotal: Number(nonDeductibleTotal),
+      thisMonthTotal: Number(thisMonthTotal),
+      topCategoryLabel,
+      topCategoryAmount,
+      ownerShareDeducted: isAdmin ? Number(ownerShareDeducted) : null,
+      investorShareDeducted: isAdmin ? Number(investorShareDeducted) : null,
+      yourShareDeducted: Number(yourShareDeducted),
+    },
   };
 }
 

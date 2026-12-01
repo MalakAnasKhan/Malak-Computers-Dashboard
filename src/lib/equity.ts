@@ -1,17 +1,20 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
-import { allocateProfitAcrossShareholders } from "./calculations";
+import {
+  allocateIndirectExpenseAcrossShareholders,
+  allocateProfitAcrossShareholders,
+} from "./calculations";
 
 type DbClient = PrismaClient | Prisma.TransactionClient;
 
 /**
- * Finds the active EquitySnapshot for a given saleDate using half-open intervals:
- * effectiveFrom <= saleDate AND (effectiveTo > saleDate OR effectiveTo IS NULL)
+ * Finds the active EquitySnapshot for a given target date using half-open intervals:
+ * effectiveFrom <= targetDate AND (effectiveTo > targetDate OR effectiveTo IS NULL)
  */
-export async function findEquitySnapshotForDate(db: DbClient, saleDate: Date) {
+export async function findEquitySnapshotForDate(db: DbClient, targetDate: Date) {
   const snapshot = await db.equitySnapshot.findFirst({
     where: {
-      effectiveFrom: { lte: saleDate },
-      OR: [{ effectiveTo: { gt: saleDate } }, { effectiveTo: null }],
+      effectiveFrom: { lte: targetDate },
+      OR: [{ effectiveTo: { gt: targetDate } }, { effectiveTo: null }],
     },
     orderBy: { effectiveFrom: "desc" },
     include: {
@@ -27,7 +30,7 @@ export async function findEquitySnapshotForDate(db: DbClient, saleDate: Date) {
     return snapshot;
   }
 
-  // Fallback to earliest snapshot if a backdated sale precedes the very first snapshot
+  // Fallback to earliest snapshot if a backdated entry precedes the very first snapshot
   return db.equitySnapshot.findFirst({
     orderBy: { effectiveFrom: "asc" },
     include: {
@@ -68,6 +71,42 @@ export async function generateSaleProfitAllocations(
       shareholderId: row.shareholderId,
       equityPercent: row.equityPercent,
       profitAmountPkr: row.profitAmountPkr,
+    })),
+  });
+
+  return allocatedRows;
+}
+
+export async function generateIndirectExpenseAllocations(
+  db: DbClient,
+  expenseId: string,
+  expenseDate: Date,
+  amountPkr: Prisma.Decimal,
+  deductFromProfit: boolean,
+) {
+  const snapshot = await findEquitySnapshotForDate(db, expenseDate);
+  if (!snapshot || snapshot.allocations.length === 0) {
+    throw new Error(
+      `No active EquitySnapshot found for expense date ${expenseDate.toISOString()}`,
+    );
+  }
+
+  const allocatedRows = allocateIndirectExpenseAcrossShareholders(
+    amountPkr,
+    deductFromProfit,
+    snapshot.allocations.map((a) => ({
+      shareholderId: a.shareholderId,
+      percentage: a.percentage,
+      isOwner: a.shareholder.isOwner,
+    })),
+  );
+
+  await db.indirectExpenseAllocation.createMany({
+    data: allocatedRows.map((row) => ({
+      expenseId,
+      shareholderId: row.shareholderId,
+      percentage: row.percentage,
+      deductedAmountPkr: row.deductedAmountPkr,
     })),
   });
 

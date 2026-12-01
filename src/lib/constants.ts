@@ -1,6 +1,7 @@
 import type {
   BatchStatus,
   CapitalTransactionType,
+  IndirectExpenseCategory,
   PaymentMethod,
   PaymentStatus,
   ProductCategory,
@@ -47,6 +48,20 @@ export const CAPITAL_TX_LABELS: Record<CapitalTransactionType, string> = {
   LEGACY_LOSS: "Legacy Loss",
 };
 
+export const INDIRECT_EXPENSE_CATEGORY_LABELS: Record<
+  IndirectExpenseCategory,
+  string
+> = {
+  FOOD_REFRESHMENTS: "Food & Refreshments",
+  TEAM_MEETINGS: "Team Meetings",
+  TRAVEL_TRANSPORT: "Travel & Fuel / Transport",
+  CHINESE_PAYMENT_FEES: "Chinese Payment / Exchange Fees",
+  GIFTS_HOSPITALITY: "Client Gifts & Hospitality",
+  PACKAGING_SUPPLIES: "Packaging & Supplies",
+  WARRANTY_RMA: "Warranty & RMA",
+  OTHER: "Other Overhead",
+};
+
 export const KNOWN_SHOPS = [
   "Crown Computers",
   "RB Tech",
@@ -54,13 +69,4 @@ export const KNOWN_SHOPS = [
   "Mentor Gaming Store",
   "Renderstad",
   "MSI Revolution",
-] as const;
-
-export const EXPENSE_CATEGORIES = [
-  "Packaging",
-  "Local Logistics",
-  "RMA / Warranty",
-  "Marketing",
-  "Platform & Bank Fees",
-  "Other",
 ] as const;
