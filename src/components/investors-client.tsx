@@ -69,6 +69,7 @@ interface ShareholderSummary {
   earnedProfitPkr: number;
   withdrawnPkr: number;
   legacyLossPkr: number;
+  netLegacyBalancePkr?: number;
   availableBalancePkr: number;
 }
 
@@ -347,11 +348,18 @@ export function InvestorsClient({
                   -{formatPkr(sh.withdrawnPkr)}
                 </span>
               </div>
-              {sh.legacyLossPkr > 0 && (
+              {sh.netLegacyBalancePkr !== undefined && sh.netLegacyBalancePkr !== 0 && (
                 <div className="flex justify-between">
-                  <span className="text-muted-foreground">− Legacy Loss Adj.</span>
-                  <span className="font-semibold text-rose-500 tabular-nums">
-                    -{formatPkr(sh.legacyLossPkr)}
+                  <span className="text-muted-foreground">Legacy Net Adj.</span>
+                  <span
+                    className={`font-semibold tabular-nums ${
+                      sh.netLegacyBalancePkr >= 0
+                        ? "text-emerald-500"
+                        : "text-rose-500"
+                    }`}
+                  >
+                    {sh.netLegacyBalancePkr >= 0 ? "+" : ""}
+                    {formatPkr(sh.netLegacyBalancePkr)}
                   </span>
                 </div>
               )}

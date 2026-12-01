@@ -70,9 +70,9 @@ export async function getExecutiveDashboardData(user: AuthenticatedUser) {
   let totalCapitalInvested = new Prisma.Decimal(0);
   let totalWithdrawnAll = new Prisma.Decimal(0);
   for (const tx of capitalTxs) {
-    if (tx.type === "INVESTMENT" || tx.type === "LEGACY_INVESTMENT") {
+    if (tx.type === "INVESTMENT") {
       totalCapitalInvested = totalCapitalInvested.plus(tx.amountPkr);
-    } else if (tx.type === "WITHDRAWAL" || tx.type === "LEGACY_WITHDRAWAL") {
+    } else if (tx.type === "WITHDRAWAL") {
       totalWithdrawnAll = totalWithdrawnAll.plus(tx.amountPkr);
     }
   }
@@ -621,18 +621,26 @@ export async function getShareholdersPortalData(user: AuthenticatedUser) {
   const summaries = shareholders.map((sh) => {
     let invested = new Prisma.Decimal(0);
     let withdrawn = new Prisma.Decimal(0);
+    let legacyIn = new Prisma.Decimal(0);
+    let legacyOut = new Prisma.Decimal(0);
     let legacyLoss = new Prisma.Decimal(0);
 
     for (const tx of transactions) {
       if (tx.shareholderId !== sh.id) continue;
-      if (tx.type === "INVESTMENT" || tx.type === "LEGACY_INVESTMENT") {
+      if (tx.type === "INVESTMENT") {
         invested = invested.plus(tx.amountPkr);
-      } else if (tx.type === "WITHDRAWAL" || tx.type === "LEGACY_WITHDRAWAL") {
+      } else if (tx.type === "WITHDRAWAL") {
         withdrawn = withdrawn.plus(tx.amountPkr);
+      } else if (tx.type === "LEGACY_INVESTMENT") {
+        legacyIn = legacyIn.plus(tx.amountPkr);
+      } else if (tx.type === "LEGACY_WITHDRAWAL") {
+        legacyOut = legacyOut.plus(tx.amountPkr);
       } else if (tx.type === "LEGACY_LOSS") {
         legacyLoss = legacyLoss.plus(tx.amountPkr);
       }
     }
+
+    const netLegacyBalance = legacyIn.minus(legacyOut).minus(legacyLoss);
 
     let grossEarnedProfit = new Prisma.Decimal(0);
     for (const pa of profitAllocations) {
@@ -649,7 +657,9 @@ export async function getShareholdersPortalData(user: AuthenticatedUser) {
     }
 
     const netEarnedProfit = grossEarnedProfit.minus(indirectExpenseDeducted);
-    const availableBalance = netEarnedProfit.minus(withdrawn).minus(legacyLoss);
+    const availableBalance = netEarnedProfit
+      .minus(withdrawn)
+      .plus(netLegacyBalance);
     const currentAlloc = currentSnapshot?.allocations.find(
       (a) => a.shareholderId === sh.id,
     );
@@ -668,6 +678,7 @@ export async function getShareholdersPortalData(user: AuthenticatedUser) {
       earnedProfitPkr: Number(netEarnedProfit),
       withdrawnPkr: Number(withdrawn),
       legacyLossPkr: Number(legacyLoss),
+      netLegacyBalancePkr: Number(netLegacyBalance),
       availableBalancePkr: Number(availableBalance),
     };
   });

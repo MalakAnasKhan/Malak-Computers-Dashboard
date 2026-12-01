@@ -136,7 +136,7 @@ export async function GET() {
       "Indirect Expenses Deducted",
       "Net Profit Share",
       "Total Withdrawn",
-      "Legacy Loss Adj.",
+      "Legacy Net Adj.",
       "Available Withdrawable Balance",
     ]);
     styleHeaderRow(invHeader);
@@ -151,7 +151,7 @@ export async function GET() {
         sh.indirectExpensesDeductedPkr,
         sh.earnedProfitPkr,
         sh.withdrawnPkr,
-        sh.legacyLossPkr,
+        sh.netLegacyBalancePkr ?? 0,
         sh.availableBalancePkr,
       ]);
       r.getCell(3).numFmt = PCT_NUM_FMT;

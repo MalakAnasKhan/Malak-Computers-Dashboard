@@ -3,31 +3,39 @@ try {
 } catch {
   // .env not present
 }
-import {
-  seedDatabase,
-  seedInitialIndirectExpenses,
-  seedPrisma,
-} from "./seed";
+import { seedDatabase, seedPrisma, verifyReconciliation } from "./seed";
 
 async function main() {
   const existingUsers = await seedPrisma.user.count();
   if (existingUsers === 0) {
-    console.log("Empty database detected — running initial Malak Computers seed...");
+    console.log("Empty database detected — running Malak Computers exact seed...");
     await seedDatabase();
+    await verifyReconciliation();
     return;
   }
 
-  const existingIndirectExpenses = await seedPrisma.indirectExpense.count();
-  if (existingIndirectExpenses === 0) {
+  // One-time migration from previous sample dataset to exact spreadsheet production dataset
+  const isOldDummyDataset = Boolean(
+    await seedPrisma.inventoryBatch.findFirst({
+      where: {
+        batchCode: "MC-26-001",
+        productName: "NVIDIA RTX 3070 Ti 8GB Colorful iGame Ultra",
+      },
+      select: { id: true },
+    }),
+  );
+
+  if (isOldDummyDataset) {
     console.log(
-      "Existing database missing indirect expenses — seeding initial IndirectExpense records...",
+      "Legacy sample seed detected — resetting database to exact spreadsheet figures...",
     );
-    await seedInitialIndirectExpenses();
+    await seedDatabase();
+    await verifyReconciliation();
     return;
   }
 
   console.log(
-    `Database already initialized (${existingUsers} users, ${existingIndirectExpenses} indirect expenses found). Skipping seed.`,
+    `Production database already initialized (${existingUsers} users). Skipping seed.`,
   );
 }
 
